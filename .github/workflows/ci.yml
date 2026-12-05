@@ -1,0 +1,45 @@
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      HAS_PAT: ${{ secrets.AGENT_PAT != '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: ws
+        uses: ./.github/actions/workspace
+        with:
+          harness-branch: ${{ github.head_ref || github.ref_name }}
+      - name: Validate intents
+        run: python3 harness/scripts/intents.py validate
+      - name: Lint workflows (actionlint)
+        uses: docker://rhysd/actionlint:1.7.7
+        with:
+          args: -color
+      - name: PHP syntax
+        run: bash harness/scripts/lint.sh
+      - name: PHPUnit
+        run: vendor/bin/phpunit
+      # Show the result on the paired fork PR too, as a commit status on the fork commit.
+      - name: Report status on the fork commit
+        if: always() && steps.ws.outputs.app-ref != 'main' && steps.ws.outputs.app-sha != '' && env.HAS_PAT == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.AGENT_PAT }}
+          SHA: ${{ steps.ws.outputs.app-sha }}
+          STATE: ${{ job.status == 'success' && 'success' || 'failure' }}
+        run: |
+          gh api "repos/rbrancher/randowizard/statuses/$SHA" \
+            -f state="$STATE" -f context="harness/ci" \
+            -f target_url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" \
+            -f description="randowizard-harness lint + phpunit"

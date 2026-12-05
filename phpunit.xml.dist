@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<phpunit xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:noNamespaceSchemaLocation="vendor/phpunit/phpunit/phpunit.xsd"
+         bootstrap="vendor/codeigniter4/framework/system/Test/bootstrap.php"
+         cacheDirectory=".phpunit.cache"
+         colors="true"
+         failOnRisky="true"
+         failOnWarning="true">
+    <testsuites>
+        <testsuite name="unit">
+            <directory>./tests/unit</directory>
+        </testsuite>
+    </testsuites>
+    <source>
+        <include>
+            <directory suffix=".php">./app</directory>
+        </include>
+        <exclude>
+            <directory>./app/Config</directory>
+            <directory>./app/Views</directory>
+            <directory>./app/ThirdParty</directory>
+            <directory>./app/Libraries/fpdf</directory>
+        </exclude>
+    </source>
+    <php>
+        <env name="CI_ENVIRONMENT" value="testing" force="true"/>
+        <ini name="memory_limit" value="512M"/>
+    </php>
+</phpunit>

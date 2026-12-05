@@ -1,0 +1,115 @@
+name: build-loop
+# Gate 1 has passed when a new intent file lands on main: merging the reviewed intent PR is
+# the approval. Edits to intents already on main never start a build.
+#
+# claude-code-action does not run on `push` events, so this is two-stage:
+#   push to main      -> `dispatch` starts one workflow_dispatch run per newly added intent
+#   workflow_dispatch -> `implement` runs the agent for that one intent
+#
+# The agent commits app code in app/ (the fork) and tests here, on the same agent/<slug>
+# branch. It never pushes: publish.sh does, after the guardrail, using AGENT_PAT.
+on:
+  push:
+    branches: [main]
+    paths: ['intents/**']
+  workflow_dispatch:
+    inputs:
+      intent:
+        description: 'Path to an intent on main, e.g. intents/0001-foo.md'
+        required: true
+
+jobs:
+  dispatch:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Dispatch one implement run per newly added intent
+        run: |
+          list=$(python3 harness/scripts/intents.py added "${{ github.event.before }}" "${{ github.sha }}")
+          if [ -z "$list" ]; then echo "No new intents on main."; exit 0; fi
+          for f in $list; do
+            echo "Dispatching implement run for $f"
+            gh workflow run build-loop.yml -R "${{ github.repository }}" --ref main -f intent="$f"
+          done
+
+  implement:
+    # Only intents on main are approved, so never build from another ref.
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    concurrency:
+      group: implement-${{ inputs.intent }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # intents.py built reads merge history
+          persist-credentials: false
+      - uses: ./.github/actions/workspace
+        with:
+          app-ref: main
+      - name: Check intent is on main and not built yet
+        env:
+          INTENT: ${{ inputs.intent }}
+        run: |
+          case "$INTENT" in intents/[0-9][0-9][0-9][0-9]-*.md) ;; *) echo "::error::bad intent path"; exit 1;; esac
+          [ -f "$INTENT" ] || { echo "::error::$INTENT not found on main"; exit 1; }
+          python3 harness/scripts/intents.py validate "$INTENT"
+          if python3 harness/scripts/intents.py built "$INTENT"; then
+            echo "::error::$INTENT is already built (its agent PR is merged)"; exit 1
+          fi
+      - name: Prepare branches
+        id: prep
+        env:
+          INTENT: ${{ inputs.intent }}
+        run: |
+          slug=$(basename "$INTENT" .md)
+          echo "branch=agent/$slug" >> "$GITHUB_OUTPUT"
+          git config --global user.name "randowizard-harness agent"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "agent/$slug"
+          git -C app checkout -b "agent/$slug"
+          mkdir -p .harness-out
+      - id: prompt
+        env:
+          INTENT: ${{ inputs.intent }}
+        run: |
+          {
+            echo 'text<<__EOF__'
+            cat harness/prompts/implement.md
+            echo
+            echo "Intent file: $INTENT. Branch (both repos): ${{ steps.prep.outputs.branch }}."
+            echo '__EOF__'
+          } >> "$GITHUB_OUTPUT"
+      - uses: anthropics/claude-code-action@v1
+        env:
+          GH_REPO: ${{ github.repository }}
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # build-loop dispatches these runs with GITHUB_TOKEN, so the actor is github-actions.
+          allowed_bots: github-actions
+          prompt: ${{ steps.prompt.outputs.text }}
+          claude_args: >-
+            --model ${{ vars.IMPLEMENT_MODEL || 'claude-opus-5-5' }}
+            --max-turns 150
+            --allowedTools "Read,Glob,Grep,Write,Edit,Bash(php:*),Bash(vendor/bin/phpunit:*),Bash(bash harness/scripts/lint.sh:*),Bash(python3 harness/scripts/intents.py:*),Bash(git:*),Bash(mkdir:*),Bash(ls:*)"
+            --disallowedTools "Bash(git push:*),Bash(git -C app push:*),Bash(git remote:*),Bash(git -C app remote:*),WebFetch,WebSearch"
+      - name: Guardrail - protected paths untouched
+        run: bash harness/scripts/guard.sh
+      - name: Final check before publishing
+        run: bash harness/scripts/lint.sh && vendor/bin/phpunit
+        continue-on-error: true   # CI on the PR reports it; fix-loop takes over from there
+      - name: Push both branches and open the paired PRs
+        env:
+          AGENT_PAT: ${{ secrets.AGENT_PAT }}
+        run: bash harness/scripts/publish.sh "${{ steps.prep.outputs.branch }}"

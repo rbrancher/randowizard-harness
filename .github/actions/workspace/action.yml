@@ -1,0 +1,65 @@
+name: workspace
+description: >-
+  Check out the fork into app/ at a ref, install PHP and Composer dependencies, and run
+  harness/scripts/setup.sh so the tree is a runnable CodeIgniter 4 project.
+inputs:
+  fork-repo:
+    description: owner/name of the fork
+    default: rbrancher/randowizard
+  app-ref:
+    description: >-
+      Fork ref to check out. "auto" uses the branch named like the harness branch
+      (agent/* or intent/*) if the fork has it, otherwise main.
+    default: auto
+  harness-branch:
+    description: Harness branch name, used when app-ref is auto
+    default: ''
+outputs:
+  app-ref:
+    description: The fork ref that was checked out
+    value: ${{ steps.ref.outputs.ref }}
+  app-sha:
+    description: The fork commit that was checked out
+    value: ${{ steps.sha.outputs.sha }}
+runs:
+  using: composite
+  steps:
+    - id: ref
+      shell: bash
+      env:
+        REQ: ${{ inputs.app-ref }}
+        HB: ${{ inputs.harness-branch }}
+        FORK: ${{ inputs.fork-repo }}
+      run: |
+        ref="$REQ"
+        if [ "$ref" = auto ]; then
+          ref=main
+          case "$HB" in
+            agent/*)
+              if git ls-remote --exit-code --heads "https://github.com/$FORK.git" "$HB" >/dev/null; then ref="$HB"; fi ;;
+          esac
+        fi
+        echo "Fork ref: $ref"
+        echo "ref=$ref" >> "$GITHUB_OUTPUT"
+    - uses: actions/checkout@v4
+      with:
+        repository: ${{ inputs.fork-repo }}
+        ref: ${{ steps.ref.outputs.ref }}
+        path: app
+        fetch-depth: 0
+        persist-credentials: false
+    - id: sha
+      shell: bash
+      run: echo "sha=$(git -C app rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+    - uses: shivammathur/setup-php@v2
+      with:
+        php-version: '8.3'
+        extensions: intl, mbstring, curl, json
+        tools: composer:v2
+        coverage: none
+    - uses: actions/cache@v4
+      with:
+        path: vendor
+        key: vendor-${{ runner.os }}-${{ hashFiles('composer.json', 'composer.lock') }}
+    - shell: bash
+      run: bash harness/scripts/setup.sh

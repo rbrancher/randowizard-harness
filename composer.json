@@ -1,0 +1,28 @@
+{
+    "name": "rbrancher/randowizard-harness",
+    "description": "AI-SDLC harness around a fork of ctnadovich/randowizard (randonneuring.org). The app itself lives in app/, a checkout of the fork.",
+    "type": "project",
+    "license": "AGPL-3.0-or-later",
+    "require": {
+        "php": "^8.2",
+        "codeigniter4/framework": "^4.6",
+        "setasign/fpdf": "1.8.6"
+    },
+    "require-dev": {
+        "phpunit/phpunit": "^10.5"
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Tests\\Support\\": "tests/_support"
+        }
+    },
+    "config": {
+        "optimize-autoloader": true,
+        "sort-packages": true
+    },
+    "scripts": {
+        "setup": "bash harness/scripts/setup.sh",
+        "lint": "bash harness/scripts/lint.sh",
+        "test": "phpunit"
+    }
+}

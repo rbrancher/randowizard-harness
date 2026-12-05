@@ -1,0 +1,67 @@
+name: land
+# Gate 2 is merging the harness agent PR. This workflow then:
+#   - squash-merges the paired fork PR (same agent/<slug> branch) into the fork's main
+#   - if the intent has `final_slice: false`, re-runs triage for the next slice
+# Closing a harness agent PR without merging closes the paired fork PR.
+on:
+  pull_request:
+    types: [closed]
+    branches: [main]
+
+jobs:
+  land:
+    if: >-
+      startsWith(github.event.pull_request.head.ref, 'agent/') &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: write
+      issues: write
+      pull-requests: write
+    env:
+      FORK: rbrancher/randowizard
+      HEAD_REF: ${{ github.event.pull_request.head.ref }}
+      MERGED: ${{ github.event.pull_request.merged }}
+      PR: ${{ github.event.pull_request.number }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Merge or close the paired fork PR
+        env:
+          GH_TOKEN: ${{ secrets.AGENT_PAT }}
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          fork_pr=$(gh pr list -R "$FORK" --head "$HEAD_REF" --state open --json number -q '.[0].number')
+          if [ -z "$fork_pr" ]; then echo "::notice::no open fork PR for $HEAD_REF"; exit 0; fi
+          if [ "$MERGED" = true ]; then
+            gh pr ready "$fork_pr" -R "$FORK" 2>/dev/null || true
+            gh pr merge "$fork_pr" -R "$FORK" --squash --delete-branch --subject "$TITLE (#$fork_pr)"
+          else
+            gh pr close "$fork_pr" -R "$FORK" --delete-branch \
+              --comment "The paired harness PR ${{ github.server_url }}/${{ github.repository }}/pull/$PR was closed without merging."
+          fi
+      - name: Report a failed landing on the harness PR
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh pr comment "$PR" -R "${{ github.repository }}" --body \
+            "Could not land the paired fork PR for \`$HEAD_REF\`. Merge or close it by hand: https://github.com/$FORK/pulls"
+      - name: Dispatch triage for the next slice
+        if: github.event.pull_request.merged == true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          slug="${HEAD_REF#agent/}"
+          file="intents/$slug.md"
+          [ -f "$file" ] || { echo "::notice::no intent file $file on main"; exit 0; }
+          issue=$(python3 harness/scripts/intents.py field "$file" issue)
+          final=$(python3 harness/scripts/intents.py field "$file" final_slice)
+          echo "intent=$file issue=$issue final_slice=$final"
+          if [ -z "$issue" ] || [ "$issue" = "null" ]; then echo "no linked issue"; exit 0; fi
+          if [ "$final" != "false" ]; then echo "final slice; nothing to continue"; exit 0; fi
+          gh issue comment "$issue" -R "${{ github.repository }}" \
+            --body "Slice \`$file\` merged in #$PR. Drafting the next slice."
+          gh workflow run triage.yml -R "${{ github.repository }}" -f issue="$issue"

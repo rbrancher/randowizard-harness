@@ -1,0 +1,8 @@
+# Changes to the harness, workflows, intent specs and test support need maintainer approval.
+/.github/          @rbrancher
+/harness/          @rbrancher
+/intents/          @rbrancher
+/CLAUDE.md         @rbrancher
+/composer.json     @rbrancher
+/phpunit.xml.dist  @rbrancher
+/tests/_support/   @rbrancher

@@ -1,0 +1,131 @@
+name: fix-loop
+# CI failed on an agent PR, or a maintainer commented "@claude ..." on it.
+# Comment on the harness PR, not the fork PR: the fork has no workflows.
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+  issue_comment:
+    types: [created]
+
+env:
+  MAX_FIX_ATTEMPTS: 3
+
+jobs:
+  fix:
+    if: >-
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.conclusion == 'failure' &&
+       github.event.workflow_run.event == 'pull_request' &&
+       github.event.workflow_run.head_repository.full_name == github.repository &&
+       startsWith(github.event.workflow_run.head_branch, 'agent/')) ||
+      (github.event_name == 'issue_comment' && github.event.issue.pull_request &&
+       contains(github.event.comment.body, '@claude') &&
+       contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association))
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    concurrency:
+      group: fix-${{ github.event.workflow_run.head_branch || github.event.issue.number }}
+    permissions:
+      contents: read
+      pull-requests: write
+      actions: read
+      id-token: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Resolve PR and attempt budget
+        id: ctx
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_run" ]; then
+            branch="${{ github.event.workflow_run.head_branch }}"
+            pr=$(gh pr list -R "${{ github.repository }}" --head "$branch" --json number -q '.[0].number')
+            reason="CI failed. Inspect the failing run with: gh run view ${{ github.event.workflow_run.id }} --log-failed"
+          else
+            pr="${{ github.event.issue.number }}"
+            branch=$(gh pr view -R "${{ github.repository }}" "$pr" --json headRefName -q .headRefName)
+            reason="Maintainer comment: read it with gh pr view $pr --comments (comment id ${{ github.event.comment.id }})."
+          fi
+          case "$branch" in agent/*) ;; *) echo "not an agent branch"; echo "skip=true" >> "$GITHUB_OUTPUT"; exit 0;; esac
+          [ -n "$pr" ] || { echo "no open PR for $branch"; echo "skip=true" >> "$GITHUB_OUTPUT"; exit 0; }
+          headrepo=$(gh pr view -R "${{ github.repository }}" "$pr" --json headRepository,headRepositoryOwner -q '.headRepositoryOwner.login + "/" + .headRepository.name')
+          if [ "$headrepo" != "${{ github.repository }}" ]; then echo "PR from fork ($headrepo); refusing"; echo "skip=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          attempts=$(gh pr view -R "${{ github.repository }}" "$pr" --json comments \
+            -q '[.comments[].body | select(contains("<!-- fix-attempt -->"))] | length')
+          if [ "${{ github.event_name }}" = "workflow_run" ] && [ "$attempts" -ge "$MAX_FIX_ATTEMPTS" ]; then
+            gh pr edit -R "${{ github.repository }}" "$pr" --add-label needs-human
+            gh pr comment -R "${{ github.repository }}" "$pr" --body "Fix budget ($MAX_FIX_ATTEMPTS) exhausted; needs a human."
+            echo "skip=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          gh pr comment -R "${{ github.repository }}" "$pr" --body "<!-- fix-attempt --> Fix attempt $((attempts+1)) started."
+          { echo "pr=$pr"; echo "branch=$branch"; echo "reason=$reason"; } >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        if: steps.ctx.outputs.skip != 'true'
+        with:
+          ref: ${{ steps.ctx.outputs.branch }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/workspace
+        if: steps.ctx.outputs.skip != 'true'
+        with:
+          harness-branch: ${{ steps.ctx.outputs.branch }}
+      - name: Prepare
+        if: steps.ctx.outputs.skip != 'true'
+        run: |
+          git config --global user.name "randowizard-harness agent"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # The workspace action checks out a detached fork commit; put it on the branch.
+          git -C app checkout -B "${{ steps.ctx.outputs.branch }}"
+          mkdir -p .harness-out
+          echo "app_before=$(git -C app rev-parse HEAD)" >> "$GITHUB_ENV"
+          echo "harness_before=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+      - id: prompt
+        if: steps.ctx.outputs.skip != 'true'
+        run: |
+          {
+            echo 'text<<__EOF__'
+            cat harness/prompts/fix.md
+            echo
+            echo "PR: ${{ steps.ctx.outputs.pr }} on branch ${{ steps.ctx.outputs.branch }} (both repos)."
+            echo "${{ steps.ctx.outputs.reason }}"
+            echo '__EOF__'
+          } >> "$GITHUB_OUTPUT"
+      - uses: anthropics/claude-code-action@v1
+        if: steps.ctx.outputs.skip != 'true'
+        env:
+          GH_REPO: ${{ github.repository }}
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          prompt: ${{ steps.prompt.outputs.text }}
+          claude_args: >-
+            --model ${{ vars.IMPLEMENT_MODEL || 'claude-opus-5-5' }}
+            --max-turns 80
+            --allowedTools "Read,Glob,Grep,Write,Edit,Bash(php:*),Bash(vendor/bin/phpunit:*),Bash(bash harness/scripts/lint.sh:*),Bash(git:*),Bash(gh pr view:*),Bash(gh run view:*),Bash(mkdir:*),Bash(ls:*)"
+            --disallowedTools "Bash(git push:*),Bash(git -C app push:*),Bash(git remote:*),Bash(git -C app remote:*),WebFetch,WebSearch"
+      - name: Guardrail - protected paths untouched
+        if: steps.ctx.outputs.skip != 'true'
+        run: bash harness/scripts/guard.sh
+      - name: Push both branches
+        if: steps.ctx.outputs.skip != 'true'
+        env:
+          AGENT_PAT: ${{ secrets.AGENT_PAT }}
+          BRANCH: ${{ steps.ctx.outputs.branch }}
+        run: |
+          : "${AGENT_PAT:?AGENT_PAT secret is not set}"
+          url() { echo "https://x-access-token:${AGENT_PAT}@github.com/$1.git"; }
+          app_after=$(git -C app rev-parse HEAD)
+          if [ "$app_after" != "$app_before" ]; then
+            git -C app push "$(url rbrancher/randowizard)" "HEAD:refs/heads/$BRANCH"
+            # CI runs on the harness PR; give it a commit so it re-runs against the new fork code.
+            if [ "$(git rev-parse HEAD)" = "$harness_before" ]; then
+              git commit --allow-empty -m "Re-run CI for fork ${app_after:0:7}"
+            fi
+          fi
+          if [ "$(git rev-parse HEAD)" != "$harness_before" ]; then
+            git push "$(url "${{ github.repository }}")" "HEAD:refs/heads/$BRANCH"
+          else
+            echo "::warning::fix agent made no commits"
+          fi
+          summary=$(cat .harness-out/fix-summary.md 2>/dev/null || echo "Fix agent finished; see the run log.")
+          gh pr comment -R "${{ github.repository }}" "${{ steps.ctx.outputs.pr }}" \
+            --body "$summary"$'\n\n'"Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"

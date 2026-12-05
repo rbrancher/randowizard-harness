@@ -1,0 +1,48 @@
+name: pr-review
+on:
+  pull_request:
+    types: [opened, ready_for_review]
+    branches: [main]
+
+jobs:
+  review:
+    if: >-
+      startsWith(github.head_ref, 'agent/') &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      pull-requests: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Check out the fork at the agent branch
+        uses: actions/checkout@v4
+        with:
+          repository: rbrancher/randowizard
+          ref: ${{ github.head_ref }}
+          path: app
+          fetch-depth: 0
+          persist-credentials: false
+      - id: prompt
+        run: |
+          {
+            echo 'text<<__EOF__'
+            cat harness/prompts/review.md
+            echo
+            echo "Harness PR number: ${{ github.event.number }}. Branch: ${{ github.head_ref }}."
+            echo '__EOF__'
+          } >> "$GITHUB_OUTPUT"
+      - uses: anthropics/claude-code-action@v1
+        env:
+          GH_REPO: ${{ github.repository }}
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          prompt: ${{ steps.prompt.outputs.text }}
+          claude_args: >-
+            --model ${{ vars.REVIEW_MODEL || 'claude-sonnet-5-5' }}
+            --max-turns 30
+            --allowedTools "Read,Glob,Grep,Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr comment:*),Bash(git diff:*),Bash(git log:*),Bash(git -C app diff:*),Bash(git -C app log:*)"
