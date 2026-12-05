@@ -36,9 +36,11 @@ jobs:
     steps:
       - name: Resolve PR and attempt budget
         id: ctx
+        env:
+          RUN_BRANCH: ${{ github.event.workflow_run.head_branch }}
         run: |
           if [ "${{ github.event_name }}" = "workflow_run" ]; then
-            branch="${{ github.event.workflow_run.head_branch }}"
+            branch="$RUN_BRANCH"
             pr=$(gh pr list -R "${{ github.repository }}" --head "$branch" --json number -q '.[0].number')
             reason="CI failed. Inspect the failing run with: gh run view ${{ github.event.workflow_run.id }} --log-failed"
           else
@@ -71,23 +73,28 @@ jobs:
           harness-branch: ${{ steps.ctx.outputs.branch }}
       - name: Prepare
         if: steps.ctx.outputs.skip != 'true'
+        env:
+          BRANCH: ${{ steps.ctx.outputs.branch }}
         run: |
           git config --global user.name "randowizard-harness agent"
           git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
           # The workspace action checks out a detached fork commit; put it on the branch.
-          git -C app checkout -B "${{ steps.ctx.outputs.branch }}"
+          git -C app checkout -B "$BRANCH"
           mkdir -p .harness-out
           echo "app_before=$(git -C app rev-parse HEAD)" >> "$GITHUB_ENV"
           echo "harness_before=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
       - id: prompt
         if: steps.ctx.outputs.skip != 'true'
+        env:
+          BRANCH: ${{ steps.ctx.outputs.branch }}
+          REASON: ${{ steps.ctx.outputs.reason }}
         run: |
           {
             echo 'text<<__EOF__'
             cat harness/prompts/fix.md
             echo
-            echo "PR: ${{ steps.ctx.outputs.pr }} on branch ${{ steps.ctx.outputs.branch }} (both repos)."
-            echo "${{ steps.ctx.outputs.reason }}"
+            echo "PR: ${{ steps.ctx.outputs.pr }} on branch $BRANCH (both repos)."
+            echo "$REASON"
             echo '__EOF__'
           } >> "$GITHUB_OUTPUT"
       - uses: anthropics/claude-code-action@v1

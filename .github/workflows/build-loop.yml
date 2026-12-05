@@ -83,12 +83,13 @@ jobs:
       - id: prompt
         env:
           INTENT: ${{ inputs.intent }}
+          BRANCH: ${{ steps.prep.outputs.branch }}
         run: |
           {
             echo 'text<<__EOF__'
             cat harness/prompts/implement.md
             echo
-            echo "Intent file: $INTENT. Branch (both repos): ${{ steps.prep.outputs.branch }}."
+            echo "Intent file: $INTENT. Branch (both repos): $BRANCH."
             echo '__EOF__'
           } >> "$GITHUB_OUTPUT"
       - uses: anthropics/claude-code-action@v1
@@ -112,4 +113,5 @@ jobs:
       - name: Push both branches and open the paired PRs
         env:
           AGENT_PAT: ${{ secrets.AGENT_PAT }}
-        run: bash harness/scripts/publish.sh "${{ steps.prep.outputs.branch }}"
+          BRANCH: ${{ steps.prep.outputs.branch }}
+        run: bash harness/scripts/publish.sh "$BRANCH"

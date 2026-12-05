@@ -28,12 +28,14 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - id: prompt
+        env:
+          BRANCH: ${{ github.head_ref }}
         run: |
           {
             echo 'text<<__EOF__'
             cat harness/prompts/review.md
             echo
-            echo "Harness PR number: ${{ github.event.number }}. Branch: ${{ github.head_ref }}."
+            echo "Harness PR number: ${{ github.event.number }}. Branch: $BRANCH."
             echo '__EOF__'
           } >> "$GITHUB_OUTPUT"
       - uses: anthropics/claude-code-action@v1
