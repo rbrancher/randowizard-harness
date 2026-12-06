@@ -31,31 +31,31 @@ control description, for example `#proximity_radius=800 #start_codes_disabled=ye
 Code is pure (no database or network) and takes the attribute array that
 `parse_description` returns.
 
-- [ ] AC1: `RideOptions::from_attributes($attributes)` returns the options set by
+- [x] AC1: `RideOptions::from_attributes($attributes)` returns the options set by
       those attributes. A radius is a positive whole number of metres (`800`).
       A flag accepts `yes`/`no`, `true`/`false`, `1`/`0`, case-insensitive and
       trimmed. An explicit `no` gives `false`. Attributes that are not option names
       are ignored.
-- [ ] AC2: An invalid value (`#proximity_radius=far`, `0`, `-5`, `1.5`, a flag value
+- [x] AC2: An invalid value (`#proximity_radius=far`, `0`, `-5`, `1.5`, a flag value
       of `maybe`) yields no option for that attribute and never throws; valid
       options beside it are kept. The result passes `validate()`.
-- [ ] AC3: `RideOptions::attribute_warnings($attributes, $controle_num)` returns one
+- [x] AC3: `RideOptions::attribute_warnings($attributes, $controle_num)` returns one
       message per invalid option value, naming the control number and attribute, and
       none for valid or absent options.
-- [ ] AC4: `Rwgps::$valid_controle_keys` includes every key of
+- [x] AC4: `Rwgps::$valid_controle_keys` includes every key of
       `RideOptions::OPTIONS`, so `extract_controles` no longer warns "Unrecognized
       attribute" for them (test with a fixture route), and adds the AC3 warnings.
       Existing attributes, warnings and `parse_description` output are unchanged.
-- [ ] AC5: `EventProcessor` builds `control_ride_options` from the controls'
+- [x] AC5: `EventProcessor` builds `control_ride_options` from the controls'
       attributes, keyed by the same index as `$controls`, and passes it in
       `route_event`, so `published_edata` publishes `ride_options` on that
       control's entry only. A fixture with a radius on control 2 of 3 shows it on
       entry 1 (zero-based) and on no other control, and event-level options are
       unaffected.
-- [ ] AC6: A control's options override the event's and the region's for that
+- [x] AC6: A control's options override the event's and the region's for that
       control (resolution from slice 1), and an explicit `#start_codes_disabled=no`
       is published as `false`.
-- [ ] AC7: Controls with no option attributes, and routes with none at all, produce
+- [x] AC7: Controls with no option attributes, and routes with none at all, produce
       exactly the same published array as before (`assertSame` after `json_encode`
       against a fixed fixture), and changing a control option changes the signature
       of the signed payload.
