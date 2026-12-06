@@ -187,6 +187,70 @@ final class EbrevetOptionsFeedTest extends AppTestCase
         $this->assertSame($before, json_encode(self::publish($d)));
     }
 
+    /**
+     * The fixture as get_event_data() returns it with stored option columns: the joined
+     * event row sits under 'event', as get_event_data() leaves it.
+     *
+     * @return array<string, mixed>
+     */
+    private static function eventDataWithColumns(?string $region, ?string $event): array
+    {
+        $d = self::eventData();
+        $d['event'] = [
+            'event_id' => 42,
+            'region_id' => 938017,
+            // event.*, region.* leaves the region's column under the bare name
+            'ebrevet_options' => $region,
+            'region_ebrevet_options_text' => $region,
+            'event_ebrevet_options_text' => $event,
+        ];
+        return $d;
+    }
+
+    // AC4 (intent 0003)
+    public function testStoredRegionAndEventColumnsArePublished(): void
+    {
+        $p = self::publish(self::eventDataWithColumns('{"proximity_radius":300}', '{"start_codes_disabled":true}'));
+
+        $this->assertSame(['proximity_radius' => 300, 'start_codes_disabled' => true], $p['ebrevet_options']);
+        foreach ($p['controls'] as $control) {
+            $this->assertArrayNotHasKey('ebrevet_options', $control);
+        }
+
+        // event column overrides the region column, option by option
+        $p = self::publish(self::eventDataWithColumns(
+            '{"proximity_radius":300,"start_codes_disabled":true}',
+            '{"start_codes_disabled":false}'
+        ));
+        $this->assertSame(['proximity_radius' => 300, 'start_codes_disabled' => false], $p['ebrevet_options']);
+
+        // a bad column value is ignored, the other level still applies
+        $p = self::publish(self::eventDataWithColumns('{not json', '{"ignore_open_close_times":true}'));
+        $this->assertSame(['ignore_open_close_times' => true], $p['ebrevet_options']);
+    }
+
+    // AC5 (intent 0003)
+    public function testNullColumnsPublishExactlyAsBefore(): void
+    {
+        $before = json_encode(self::publish(self::eventData()));
+        $this->assertSame($before, json_encode(self::publish(self::eventDataWithColumns(null, null))));
+        $this->assertSame($before, json_encode(self::publish(self::eventDataWithColumns('', ''))));
+
+        // and the before snapshot is the fixed one from intent 0002
+        $this->testNoOptionsGivesTheSamePublishedEventAsBefore();
+
+        // signature unchanged: same payload, same signature
+        $this->assertSame(
+            self::sign([self::publish(self::eventData())]),
+            self::sign([self::publish(self::eventDataWithColumns(null, null))])
+        );
+        // stored options are covered by the signature
+        $this->assertNotSame(
+            self::sign([self::publish(self::eventData())]),
+            self::sign([self::publish(self::eventDataWithColumns('{"proximity_radius":300}', null))])
+        );
+    }
+
     // AC6 (intent 0002)
     public function testPublishedOptionsAreCoveredBySignature(): void
     {

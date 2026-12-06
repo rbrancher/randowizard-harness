@@ -32,30 +32,30 @@ Storage is one nullable text column `ebrevet_options` on each of `region` and
 supplied by a human (the fork has no migrations). New pure functions go in
 `App\Libraries\EbrevetOptions`; no database or network.
 
-- [ ] AC1: `decode($text)` turns a stored column value into an options array.
+- [x] AC1: `decode($text)` turns a stored column value into an options array.
       `null`, empty string, invalid JSON, a non-object JSON value, and unknown
       option names or invalid values yield no options for the bad parts and never
       throw; valid entries beside invalid ones are kept.
-- [ ] AC2: `encode($options)` returns the JSON text to store, containing only
+- [x] AC2: `encode($options)` returns the JSON text to store, containing only
       valid options, or `null` when none remain. `decode(encode($x))` equals the
       valid part of `$x` (round trip), with integers and booleans keeping their
       types.
-- [ ] AC3: `from_form($input)` converts organizer form input (radius text such as
+- [x] AC3: `from_form($input)` converts organizer form input (radius text such as
       `"300"`, and per flag one of `""` = not set, `"1"` = true, `"0"` = false)
       into an options array. Blank means not set, so the option is absent.
       Non-numeric, zero or negative radius is reported by `validate_form($input)`
       with a message and is not saved. An explicit `"0"` flag is kept as `false`
       (it can override a broader `true`).
-- [ ] AC4: A function that maps the joined event row to publish input, taking
+- [x] AC4: A function that maps the joined event row to publish input, taking
       the `ebrevet_options` text of the region and of the event, produces the
       `region_ebrevet_options` and `event_ebrevet_options` arrays that
       `published_edata` reads. `published_edata` uses it, and a fixture event whose
       region sets a radius and whose event sets `start_codes_disabled` publishes
       both under `ebrevet_options` on the event object.
-- [ ] AC5: An event whose region and event columns are `null` publishes exactly
+- [x] AC5: An event whose region and event columns are `null` publishes exactly
       the same array as before this slice (`assertSame` after `json_encode`
       against a fixed fixture), and event feed signature behaviour is unchanged.
-- [ ] AC6: Editing screens expose the three options for the region and for the
+- [x] AC6: Editing screens expose the three options for the region and for the
       event through a helper that returns the form-field definitions (name,
       label, allowed values) from `EbrevetOptions::OPTIONS`, so the Crud
       controllers add no option names of their own.
