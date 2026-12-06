@@ -11,6 +11,8 @@ offered upstream by a human, as ordinary pull requests.
 This repository holds what surrounds the app: feature intents (`intents/`), the test suite (`tests/`),
 CI and agent workflows (`.github/`), and agent prompts (`harness/`). See [harness/README.md](harness/README.md).
 
+**Operating it:** [harness/OPERATING.md](harness/OPERATING.md) walks through every step from request to merged code, with a diagram.
+
 ## Run locally
 With Docker (nothing else needed on the host):
 ```sh

@@ -1,5 +1,7 @@
 # AI-SDLC harness
 
+To run a request through the pipeline step by step, see [OPERATING.md](OPERATING.md).
+
 Two repositories:
 - **`rbrancher/randowizard-harness`** (this one) holds intents, tests, CI and prompts.
 - **`rbrancher/randowizard`** is a clean fork of `ctnadovich/randowizard`, holding only app code.
