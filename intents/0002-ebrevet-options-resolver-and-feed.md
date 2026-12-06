@@ -30,23 +30,23 @@ network). It takes already-fetched option arrays, so a later slice can add stora
 without changing it. Known options: `proximity_radius` (integer metres, > 0),
 `ignore_open_close_times` (bool), `start_codes_disabled` (bool).
 
-- [ ] AC1: `resolve($region, $event, $control)` returns, per option, the control
+- [x] AC1: `resolve($region, $event, $control)` returns, per option, the control
       value if set, else the event value, else the region value; an option set at no
       level is absent from the result (not null, not a default).
-- [ ] AC2: A more specific level overrides a broader one per option, independently
+- [x] AC2: A more specific level overrides a broader one per option, independently
       (for example control sets the radius, event sets start codes: both appear).
       An explicit `false` at a specific level overrides `true` at a broader level.
-- [ ] AC3: `validate()` rejects unknown option names, non-positive or non-integer
+- [x] AC3: `validate()` rejects unknown option names, non-positive or non-integer
       radius, and non-boolean flags, returning a message per problem; invalid
       input never reaches `resolve()` output.
-- [ ] AC4: Event-level options (region + event resolved) are published under a
+- [x] AC4: Event-level options (region + event resolved) are published under a
       single `ebrevet_options` key on the event object, and per-control options
       (control level only, so other controls are unaffected) under the same key on
       that control's entry. Entries with nothing set carry no such key.
-- [ ] AC5: An event with no options at any level produces exactly the same
+- [x] AC5: An event with no options at any level produces exactly the same
       published event array and control entries as before (regression test with a
       fixed fixture, compared with `assertSame` after `json_encode`).
-- [ ] AC6: The published event array, including `ebrevet_options`, is part of
+- [x] AC6: The published event array, including `ebrevet_options`, is part of
       `event_list` in the payload, which `sign_json` signs; a test builds the
       payload from a fixture, signs it, and shows that changing a published
       option changes the signature.
