@@ -38,7 +38,8 @@ jobs:
             echo "Harness PR number: ${{ github.event.number }}. Branch: $BRANCH."
             echo '__EOF__'
           } >> "$GITHUB_OUTPUT"
-      - uses: anthropics/claude-code-action@v1
+      - id: agent
+        uses: anthropics/claude-code-action@v1
         env:
           GH_REPO: ${{ github.repository }}
         with:
@@ -48,3 +49,13 @@ jobs:
             --model ${{ vars.REVIEW_MODEL || 'claude-sonnet-5-5' }}
             --max-turns 30
             --allowedTools "Read,Glob,Grep,Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr comment:*),Bash(git diff:*),Bash(git log:*),Bash(git -C app diff:*),Bash(git -C app log:*)"
+      # Keep the agent's transcript (tool calls, refusals, final message) for diagnosis.
+      # Public repo: anyone signed in to GitHub can download it. Secrets are masked.
+      - name: Upload agent transcript
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pr-review-transcript-${{ github.run_id }}
+          path: ${{ steps.agent.outputs.execution_file }}
+          retention-days: 3
+          if-no-files-found: ignore

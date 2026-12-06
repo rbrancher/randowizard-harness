@@ -41,6 +41,14 @@ jobs:
           repository: rbrancher/randowizard
           path: app
           persist-credentials: false
+      - name: Record issue state before the agent
+        id: before
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ github.event.issue.number || inputs.issue }}
+        run: |
+          echo "comments=$(gh issue view "$ISSUE" -R "${{ github.repository }}" --json comments -q '.comments | length')" >> "$GITHUB_OUTPUT"
+          echo "started=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
       - id: prompt
         env:
           ISSUE: ${{ github.event.issue.number || inputs.issue }}
@@ -53,7 +61,8 @@ jobs:
             echo "Read the issue with: gh issue view $ISSUE --comments"
             echo '__EOF__'
           } >> "$GITHUB_OUTPUT"
-      - uses: anthropics/claude-code-action@v1
+      - id: agent
+        uses: anthropics/claude-code-action@v1
         env:
           # Pin gh to this repo; agents must never act on any other repository.
           GH_REPO: ${{ github.repository }}
@@ -67,6 +76,16 @@ jobs:
             --max-turns 40
             --allowedTools "Read,Glob,Grep,Write,Edit,Bash(python3 harness/scripts/intents.py:*),Bash(git:*),Bash(gh issue view:*),Bash(gh issue comment:*),Bash(gh pr list:*),Bash(gh pr create:*)"
             --disallowedTools "Bash(git -C app:*),WebFetch,WebSearch"
+      # Keep the agent's transcript (tool calls, refusals, final message) for diagnosis.
+      # Public repo: anyone signed in to GitHub can download it. Secrets are masked.
+      - name: Upload agent transcript
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: triage-transcript-${{ github.run_id }}
+          path: ${{ steps.agent.outputs.execution_file }}
+          retention-days: 3
+          if-no-files-found: ignore
       - name: Guardrail - triage only writes intents
         if: always()
         run: |
@@ -76,3 +95,23 @@ jobs:
               echo "::error::Triage branch $b changes files outside intents/"; exit 1
             fi
           done
+      # Triage must always leave a trace: an intent PR or a comment on the issue.
+      # If the agent ended without either, say so on the issue and fail the run.
+      - name: Fail loudly if triage left no intent PR and no comment
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ github.event.issue.number || inputs.issue }}
+          BEFORE: ${{ steps.before.outputs.comments }}
+          STARTED: ${{ steps.before.outputs.started }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          after=$(gh issue view "$ISSUE" -R "${{ github.repository }}" --json comments -q '.comments | length')
+          prs=$(gh pr list -R "${{ github.repository }}" --state all --limit 50 --json body,createdAt,headRefName \
+            | jq --arg ref "Refs #$ISSUE" --arg t "$STARTED" \
+                '[.[] | select((.headRefName | startswith("intent/")) and (.body | contains($ref)) and .createdAt >= $t)] | length')
+          echo "comments: $BEFORE -> $after; intent PRs opened since $STARTED: $prs"
+          if [ "$after" -gt "${BEFORE:-0}" ] || [ "$prs" -gt 0 ]; then exit 0; fi
+          gh issue comment "$ISSUE" -R "${{ github.repository }}" --body \
+            "Triage ended without drafting an intent or commenting, so nothing happened with this request. The agent transcript is attached to the run: $RUN_URL. A maintainer can comment \`/triage\` to try again."
+          echo "::error::triage produced no intent PR and no comment"; exit 1

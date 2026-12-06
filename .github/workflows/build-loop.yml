@@ -92,7 +92,8 @@ jobs:
             echo "Intent file: $INTENT. Branch (both repos): $BRANCH."
             echo '__EOF__'
           } >> "$GITHUB_OUTPUT"
-      - uses: anthropics/claude-code-action@v1
+      - id: agent
+        uses: anthropics/claude-code-action@v1
         env:
           GH_REPO: ${{ github.repository }}
         with:
@@ -105,6 +106,16 @@ jobs:
             --max-turns 150
             --allowedTools "Read,Glob,Grep,Write,Edit,Bash(php:*),Bash(vendor/bin/phpunit:*),Bash(bash harness/scripts/lint.sh:*),Bash(python3 harness/scripts/intents.py:*),Bash(git:*),Bash(mkdir:*),Bash(ls:*)"
             --disallowedTools "Bash(git push:*),Bash(git -C app push:*),Bash(git remote:*),Bash(git -C app remote:*),WebFetch,WebSearch"
+      # Keep the agent's transcript (tool calls, refusals, final message) for diagnosis.
+      # Public repo: anyone signed in to GitHub can download it. Secrets are masked.
+      - name: Upload agent transcript
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-loop-transcript-${{ github.run_id }}
+          path: ${{ steps.agent.outputs.execution_file }}
+          retention-days: 3
+          if-no-files-found: ignore
       - name: Guardrail - protected paths untouched
         run: bash harness/scripts/guard.sh
       - name: Final check before publishing
