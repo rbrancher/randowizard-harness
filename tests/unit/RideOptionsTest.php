@@ -2,21 +2,21 @@
 
 namespace Tests\Unit;
 
-use App\Libraries\EbrevetOptions;
+use App\Libraries\RideOptions;
 use Tests\Support\AppTestCase;
 
 /**
- * Resolving eBrevet options by control, event and region (Libraries/EbrevetOptions.php).
+ * Resolving Ride options by control, event and region (Libraries/RideOptions.php).
  * Intent 0002, AC1-AC3.
  */
-final class EbrevetOptionsTest extends AppTestCase
+final class RideOptionsTest extends AppTestCase
 {
-    private EbrevetOptions $opts;
+    private RideOptions $opts;
 
     protected function setUp(): void
     {
         parent::setUp();
-        $this->opts = new EbrevetOptions();
+        $this->opts = new RideOptions();
     }
 
     // AC1 (intent 0002)

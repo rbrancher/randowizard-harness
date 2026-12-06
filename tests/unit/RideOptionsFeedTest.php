@@ -3,17 +3,18 @@
 namespace Tests\Unit;
 
 use App\Controllers\EventLister;
+use App\Libraries\RideOptions;
 use Tests\Support\AppTestCase;
 
 /**
- * eBrevet options in the published event feed (EventProcessor::published_edata) and in
+ * Ride options in the published event feed (EventProcessor::published_edata) and in
  * the signed future_events payload (EventLister::sign_json). Intent 0002, AC4-AC6.
  *
  * The controller is built without initController(), so no database or session is
  * touched: published_edata() only reshapes the array it is given, and sign_json()
  * (private) is called through reflection.
  */
-final class EbrevetOptionsFeedTest extends AppTestCase
+final class RideOptionsFeedTest extends AppTestCase
 {
     private const SECRET = 'harness-test-secret';
 
@@ -105,8 +106,8 @@ final class EbrevetOptionsFeedTest extends AppTestCase
     public function testEventOptionsAreRegionPlusEventOnEventObject(): void
     {
         $d = self::eventData();
-        $d['region_ebrevet_options'] = ['proximity_radius' => 500, 'start_codes_disabled' => true];
-        $d['event_ebrevet_options'] = ['start_codes_disabled' => false];
+        $d['region_ride_options'] = ['proximity_radius' => 500, 'start_codes_disabled' => true];
+        $d['event_ride_options'] = ['start_codes_disabled' => false];
 
         $p = self::publish($d);
 
@@ -120,8 +121,8 @@ final class EbrevetOptionsFeedTest extends AppTestCase
     public function testControlOptionsOnlyOnThatControlAndControlLevelOnly(): void
     {
         $d = self::eventData();
-        $d['region_ebrevet_options'] = ['ignore_open_close_times' => true];
-        $d['control_ebrevet_options'] = [1 => ['proximity_radius' => 50]];
+        $d['region_ride_options'] = ['ignore_open_close_times' => true];
+        $d['control_ride_options'] = [1 => ['proximity_radius' => 50]];
 
         $p = self::publish($d);
 
@@ -140,9 +141,9 @@ final class EbrevetOptionsFeedTest extends AppTestCase
     public function testNothingSetMeansNoKeyAnywhere(): void
     {
         $d = self::eventData();
-        $d['region_ebrevet_options'] = [];
-        $d['event_ebrevet_options'] = ['proximity_radius' => null];
-        $d['control_ebrevet_options'] = [0 => [], 2 => ['bogus' => true]];
+        $d['region_ride_options'] = [];
+        $d['event_ride_options'] = ['proximity_radius' => null];
+        $d['control_ride_options'] = [0 => [], 2 => ['bogus' => true]];
 
         $p = self::publish($d);
 
@@ -161,7 +162,7 @@ final class EbrevetOptionsFeedTest extends AppTestCase
     // AC5 (intent 0002)
     public function testNoOptionsGivesTheSamePublishedEventAsBefore(): void
     {
-        // Fixed snapshot of published_edata() output for the fixture before eBrevet options existed.
+        // Fixed snapshot of published_edata() output for the fixture before Ride options existed.
         $before = '{"event_id":"938017-42","name":"Hilly 200","distance":200,"gravel_distance":0,'
             . '"sanction":"acp","type":"brm","start_city":"Easton","start_state":"PA","cue_version":3,'
             . '"club_acp_code":"938017","checkin_post_url":"https:\/\/example.test\/post_checkin",'
@@ -181,51 +182,55 @@ final class EbrevetOptionsFeedTest extends AppTestCase
 
         // empty option arrays at every level are the same as none at all
         $d = self::eventData();
-        $d['region_ebrevet_options'] = [];
-        $d['event_ebrevet_options'] = [];
-        $d['control_ebrevet_options'] = [];
+        $d['region_ride_options'] = [];
+        $d['event_ride_options'] = [];
+        $d['control_ride_options'] = [];
         $this->assertSame($before, json_encode(self::publish($d)));
     }
 
     /**
      * The fixture as get_event_data() returns it with stored option columns: the joined
-     * event row sits under 'event', as get_event_data() leaves it.
+     * event row sits under 'event', as get_event_data() leaves it. Each option has its
+     * own column on region and event; values are as the database returns them (strings,
+     * NULL when not set).
      *
+     * @param array<string, ?string> $region option name => region column value
+     * @param array<string, ?string> $event option name => event column value
      * @return array<string, mixed>
      */
-    private static function eventDataWithColumns(?string $region, ?string $event): array
+    private static function eventDataWithColumns(array $region, array $event): array
     {
         $d = self::eventData();
-        $d['event'] = [
-            'event_id' => 42,
-            'region_id' => 938017,
+        $row = ['event_id' => 42, 'region_id' => 938017];
+        foreach (array_keys(RideOptions::OPTIONS) as $name) {
             // event.*, region.* leaves the region's column under the bare name
-            'ebrevet_options' => $region,
-            'region_ebrevet_options_text' => $region,
-            'event_ebrevet_options_text' => $event,
-        ];
+            $row[$name] = $region[$name] ?? null;
+            $row[RideOptions::REGION_PREFIX . $name] = $region[$name] ?? null;
+            $row[RideOptions::EVENT_PREFIX . $name] = $event[$name] ?? null;
+        }
+        $d['event'] = $row;
         return $d;
     }
 
     // AC4 (intent 0003)
     public function testStoredRegionAndEventColumnsArePublished(): void
     {
-        $p = self::publish(self::eventDataWithColumns('{"proximity_radius":300}', '{"start_codes_disabled":true}'));
+        $p = self::publish(self::eventDataWithColumns(['proximity_radius' => '300'], ['start_codes_disabled' => '1']));
 
         $this->assertSame(['proximity_radius' => 300, 'start_codes_disabled' => true], $p['ebrevet_options']);
         foreach ($p['controls'] as $control) {
             $this->assertArrayNotHasKey('ebrevet_options', $control);
         }
 
-        // event column overrides the region column, option by option
+        // event column overrides the region column, option by option; 0 is an explicit no
         $p = self::publish(self::eventDataWithColumns(
-            '{"proximity_radius":300,"start_codes_disabled":true}',
-            '{"start_codes_disabled":false}'
+            ['proximity_radius' => '300', 'start_codes_disabled' => '1'],
+            ['start_codes_disabled' => '0']
         ));
         $this->assertSame(['proximity_radius' => 300, 'start_codes_disabled' => false], $p['ebrevet_options']);
 
         // a bad column value is ignored, the other level still applies
-        $p = self::publish(self::eventDataWithColumns('{not json', '{"ignore_open_close_times":true}'));
+        $p = self::publish(self::eventDataWithColumns(['proximity_radius' => '0'], ['ignore_open_close_times' => '1']));
         $this->assertSame(['ignore_open_close_times' => true], $p['ebrevet_options']);
     }
 
@@ -233,8 +238,9 @@ final class EbrevetOptionsFeedTest extends AppTestCase
     public function testNullColumnsPublishExactlyAsBefore(): void
     {
         $before = json_encode(self::publish(self::eventData()));
-        $this->assertSame($before, json_encode(self::publish(self::eventDataWithColumns(null, null))));
-        $this->assertSame($before, json_encode(self::publish(self::eventDataWithColumns('', ''))));
+        $this->assertSame($before, json_encode(self::publish(self::eventDataWithColumns([], []))));
+        $blank = array_fill_keys(array_keys(RideOptions::OPTIONS), '');
+        $this->assertSame($before, json_encode(self::publish(self::eventDataWithColumns($blank, $blank))));
 
         // and the before snapshot is the fixed one from intent 0002
         $this->testNoOptionsGivesTheSamePublishedEventAsBefore();
@@ -242,12 +248,12 @@ final class EbrevetOptionsFeedTest extends AppTestCase
         // signature unchanged: same payload, same signature
         $this->assertSame(
             self::sign([self::publish(self::eventData())]),
-            self::sign([self::publish(self::eventDataWithColumns(null, null))])
+            self::sign([self::publish(self::eventDataWithColumns([], []))])
         );
         // stored options are covered by the signature
         $this->assertNotSame(
             self::sign([self::publish(self::eventData())]),
-            self::sign([self::publish(self::eventDataWithColumns('{"proximity_radius":300}', null))])
+            self::sign([self::publish(self::eventDataWithColumns(['proximity_radius' => '300'], []))])
         );
     }
 
@@ -255,20 +261,20 @@ final class EbrevetOptionsFeedTest extends AppTestCase
     public function testPublishedOptionsAreCoveredBySignature(): void
     {
         $d = self::eventData();
-        $d['event_ebrevet_options'] = ['proximity_radius' => 100];
-        $d['control_ebrevet_options'] = [1 => ['ignore_open_close_times' => false]];
+        $d['event_ride_options'] = ['proximity_radius' => 100];
+        $d['control_ride_options'] = [1 => ['ignore_open_close_times' => false]];
         $base = self::sign([self::publish($d)]);
 
         $changedEvent = $d;
-        $changedEvent['event_ebrevet_options'] = ['proximity_radius' => 101];
+        $changedEvent['event_ride_options'] = ['proximity_radius' => 101];
         $this->assertNotSame($base, self::sign([self::publish($changedEvent)]));
 
         $changedControl = $d;
-        $changedControl['control_ebrevet_options'] = [1 => ['ignore_open_close_times' => true]];
+        $changedControl['control_ride_options'] = [1 => ['ignore_open_close_times' => true]];
         $this->assertNotSame($base, self::sign([self::publish($changedControl)]));
 
         $removed = $d;
-        unset($removed['event_ebrevet_options']);
+        unset($removed['event_ride_options']);
         $this->assertNotSame($base, self::sign([self::publish($removed)]));
 
         // same input, same signature
