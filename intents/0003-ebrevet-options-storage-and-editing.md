@@ -33,7 +33,8 @@ features may use them), so the slice-1 class `EbrevetOptions` becomes
 the option, on both `region` and `event`: `proximity_radius INT NULL`,
 `ignore_open_close_times TINYINT(1) NULL`, `start_codes_disabled TINYINT(1) NULL`.
 NULL means not set. The column DDL is supplied by a human (the fork has no
-migrations). The published feed key `ebrevet_options` (intent 0002) is unchanged.
+migrations). The published feed key `ebrevet_options` (intent 0002) becomes `ride_options`
+(eBrevet does not read it yet).
 New functions in `RideOptions` are pure: no database or network.
 
 - [x] AC1: `from_columns($row, $prefix)` turns stored column values (strings or
@@ -53,7 +54,7 @@ New functions in `RideOptions` are pure: no database or network.
 - [x] AC4: `publish_input($row)` maps the joined event row to the
       `region_ride_options` and `event_ride_options` arrays that `published_edata`
       reads. A fixture event whose region sets a radius and whose event sets
-      `start_codes_disabled` publishes both under `ebrevet_options` on the event
+      `start_codes_disabled` publishes both under `ride_options` on the event
       object.
 - [x] AC5: An event whose region and event columns are all NULL publishes exactly
       the same array as before this slice (`assertSame` after `json_encode`
@@ -67,7 +68,7 @@ New functions in `RideOptions` are pure: no database or network.
 Remaining slices, in order:
 - Slice 3: per-control options. Controls are not stored in the database; they come
   from the Ride with GPS route description (`Rwgps::parse_description`). Parse
-  control options there and feed `control_ebrevet_options`.
+  control options there and feed `control_ride_options`.
 - Not in this repository: eBrevet (`ctnadovich/ebrevet`) applying the options.
 - Any change to `Crypto.php`, check-in posting, or authorization in `BaseController`.
   Editing uses the existing region and event Crud access rules unchanged.

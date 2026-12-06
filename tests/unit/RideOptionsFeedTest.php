@@ -111,9 +111,9 @@ final class RideOptionsFeedTest extends AppTestCase
 
         $p = self::publish($d);
 
-        $this->assertSame(['proximity_radius' => 500, 'start_codes_disabled' => false], $p['ebrevet_options']);
+        $this->assertSame(['proximity_radius' => 500, 'start_codes_disabled' => false], $p['ride_options']);
         foreach ($p['controls'] as $control) {
-            $this->assertArrayNotHasKey('ebrevet_options', $control);
+            $this->assertArrayNotHasKey('ride_options', $control);
         }
     }
 
@@ -126,14 +126,14 @@ final class RideOptionsFeedTest extends AppTestCase
 
         $p = self::publish($d);
 
-        $this->assertSame(['ignore_open_close_times' => true], $p['ebrevet_options']);
+        $this->assertSame(['ignore_open_close_times' => true], $p['ride_options']);
         // control entry carries only the control-level options, not region/event ones
-        $this->assertSame(['proximity_radius' => 50], $p['controls'][1]['ebrevet_options']);
-        $this->assertArrayNotHasKey('ebrevet_options', $p['controls'][0]);
-        $this->assertArrayNotHasKey('ebrevet_options', $p['controls'][2]);
+        $this->assertSame(['proximity_radius' => 50], $p['controls'][1]['ride_options']);
+        $this->assertArrayNotHasKey('ride_options', $p['controls'][0]);
+        $this->assertArrayNotHasKey('ride_options', $p['controls'][2]);
         // the rest of the control entry is untouched
         $expected = self::eventData()['controls'][1];
-        unset($p['controls'][1]['ebrevet_options']);
+        unset($p['controls'][1]['ride_options']);
         $this->assertSame($expected, $p['controls'][1]);
     }
 
@@ -147,9 +147,9 @@ final class RideOptionsFeedTest extends AppTestCase
 
         $p = self::publish($d);
 
-        $this->assertArrayNotHasKey('ebrevet_options', $p);
+        $this->assertArrayNotHasKey('ride_options', $p);
         foreach ($p['controls'] as $control) {
-            $this->assertArrayNotHasKey('ebrevet_options', $control);
+            $this->assertArrayNotHasKey('ride_options', $control);
         }
     }
 
@@ -217,9 +217,9 @@ final class RideOptionsFeedTest extends AppTestCase
     {
         $p = self::publish(self::eventDataWithColumns(['proximity_radius' => '300'], ['start_codes_disabled' => '1']));
 
-        $this->assertSame(['proximity_radius' => 300, 'start_codes_disabled' => true], $p['ebrevet_options']);
+        $this->assertSame(['proximity_radius' => 300, 'start_codes_disabled' => true], $p['ride_options']);
         foreach ($p['controls'] as $control) {
-            $this->assertArrayNotHasKey('ebrevet_options', $control);
+            $this->assertArrayNotHasKey('ride_options', $control);
         }
 
         // event column overrides the region column, option by option; 0 is an explicit no
@@ -227,11 +227,11 @@ final class RideOptionsFeedTest extends AppTestCase
             ['proximity_radius' => '300', 'start_codes_disabled' => '1'],
             ['start_codes_disabled' => '0']
         ));
-        $this->assertSame(['proximity_radius' => 300, 'start_codes_disabled' => false], $p['ebrevet_options']);
+        $this->assertSame(['proximity_radius' => 300, 'start_codes_disabled' => false], $p['ride_options']);
 
         // a bad column value is ignored, the other level still applies
         $p = self::publish(self::eventDataWithColumns(['proximity_radius' => '0'], ['ignore_open_close_times' => '1']));
-        $this->assertSame(['ignore_open_close_times' => true], $p['ebrevet_options']);
+        $this->assertSame(['ignore_open_close_times' => true], $p['ride_options']);
     }
 
     // AC5 (intent 0003)
