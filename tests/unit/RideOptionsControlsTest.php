@@ -26,6 +26,9 @@ final class RideOptionsControlsTest extends AppTestCase
     protected function setUp(): void
     {
         parent::setUp();
+        // Rwgps refers to the class as "units"; load it so that resolves on a
+        // case-sensitive filesystem when this file runs on its own.
+        class_exists(\App\Libraries\Units::class);
         $this->opts = new RideOptions();
     }
 
@@ -150,8 +153,8 @@ final class RideOptionsControlsTest extends AppTestCase
     // AC1 (intent 0004)
     public function testFromAttributesReadsOptionsFromParsedDescription(): void
     {
-        $a = (new Rwgps())->parse_description('#name=Cafe #proximity_radius=800 #start_codes_disabled=yes #style=merchant');
-        $this->assertSame(['proximity_radius' => 800, 'start_codes_disabled' => true], $this->opts->from_attributes($a));
+        $a = (new Rwgps())->parse_description('#name=Cafe #proximity_radius=800 #ignore_open_close_times=yes #style=merchant');
+        $this->assertSame(['proximity_radius' => 800, 'ignore_open_close_times' => true], $this->opts->from_attributes($a));
 
         // non-option attributes are ignored
         $this->assertSame([], $this->opts->from_attributes(['name' => 'Cafe', 'style' => 'merchant', 'comment' => 'x']));
@@ -168,7 +171,7 @@ final class RideOptionsControlsTest extends AppTestCase
         }
         foreach ($false as $v) {
             // an explicit no is false, not absent
-            $this->assertSame(['start_codes_disabled' => false], $this->opts->from_attributes(['start_codes_disabled' => $v]), $v);
+            $this->assertSame(['ignore_open_close_times' => false], $this->opts->from_attributes(['ignore_open_close_times' => $v]), $v);
         }
         $this->assertSame(['proximity_radius' => 800], $this->opts->from_attributes(['proximity_radius' => ' 800 ']));
     }
@@ -179,8 +182,8 @@ final class RideOptionsControlsTest extends AppTestCase
     public function testInvalidValuesAreDroppedValidOnesKept(): void
     {
         foreach (['far', '0', '-5', '1.5', '', '00', '1e3', '9999999999'] as $bad) {
-            $r = $this->opts->from_attributes(['proximity_radius' => $bad, 'start_codes_disabled' => 'no']);
-            $this->assertSame(['start_codes_disabled' => false], $r, "radius '$bad'");
+            $r = $this->opts->from_attributes(['proximity_radius' => $bad, 'ignore_open_close_times' => 'no']);
+            $this->assertSame(['ignore_open_close_times' => false], $r, "radius '$bad'");
             $this->assertSame([], $this->opts->validate($r));
         }
         foreach (['maybe', '', '2', 'y'] as $bad) {
@@ -189,7 +192,7 @@ final class RideOptionsControlsTest extends AppTestCase
             $this->assertSame([], $this->opts->validate($r));
         }
         // non-string values never throw
-        $r = $this->opts->from_attributes(['proximity_radius' => ['x'], 'start_codes_disabled' => null]);
+        $r = $this->opts->from_attributes(['proximity_radius' => ['x'], 'ignore_open_close_times' => null]);
         $this->assertSame([], $r);
         $this->assertSame([], $this->opts->from_attributes(null));
     }
@@ -200,16 +203,16 @@ final class RideOptionsControlsTest extends AppTestCase
     public function testAttributeWarningsOnePerInvalidOption(): void
     {
         $w = $this->opts->attribute_warnings(
-            ['name' => 'Cafe', 'proximity_radius' => 'far', 'start_codes_disabled' => 'maybe', 'ignore_open_close_times' => 'yes'],
+            ['name' => 'Cafe', 'proximity_radius' => 'far', 'ignore_open_close_times' => 'maybe'],
             2
         );
         $this->assertCount(2, $w);
         $this->assertStringContainsString('proximity_radius', $w[0]);
         $this->assertStringContainsString('controle 2', $w[0]);
-        $this->assertStringContainsString('start_codes_disabled', $w[1]);
+        $this->assertStringContainsString('ignore_open_close_times', $w[1]);
         $this->assertStringContainsString('controle 2', $w[1]);
 
-        $this->assertSame([], $this->opts->attribute_warnings(['proximity_radius' => '800', 'start_codes_disabled' => 'no'], 1));
+        $this->assertSame([], $this->opts->attribute_warnings(['proximity_radius' => '800', 'ignore_open_close_times' => 'no'], 1));
         $this->assertSame([], $this->opts->attribute_warnings(['name' => 'Cafe'], 1));
         $this->assertSame([], $this->opts->attribute_warnings([], 1));
     }
@@ -220,9 +223,12 @@ final class RideOptionsControlsTest extends AppTestCase
     public function testOptionKeysAreValidControleKeys(): void
     {
         $keys = (new Rwgps())->valid_controle_keys;
-        foreach (array_keys(RideOptions::OPTIONS) as $name) {
+        foreach (RideOptions::CONTROL_OPTIONS as $name) {
             $this->assertContains($name, $keys);
         }
+        // start codes are for the whole ride, set for the event or region only
+        $this->assertNotContains('start_codes_disabled', RideOptions::CONTROL_OPTIONS);
+        $this->assertNotContains('start_codes_disabled', $keys);
         // the existing keys are all still there, in order
         $this->assertSame(
             ['name', 'address', 'phone', 'style', 'timed', 'question', 'tzname', 'photo', 'comment'],
@@ -238,7 +244,7 @@ final class RideOptionsControlsTest extends AppTestCase
 
         [$controles, $warnings] = self::extract(
             self::START,
-            self::MIDDLE . ' #proximity_radius=800 #start_codes_disabled=yes #ignore_open_close_times=no',
+            self::MIDDLE . ' #proximity_radius=800 #ignore_open_close_times=no',
             self::FINISH
         );
         $this->assertSame([], $warnings);
@@ -248,14 +254,41 @@ final class RideOptionsControlsTest extends AppTestCase
         // attributes come through parse_description unchanged
         $this->assertSame(
             ['name' => 'Cafe', 'address' => '2 Elm St', 'style' => 'merchant', 'proximity_radius' => '800',
-                'start_codes_disabled' => 'yes', 'ignore_open_close_times' => 'no'],
+                'ignore_open_close_times' => 'no'],
             $controles[1]['attributes']
         );
 
-        [, $warnings] = self::extract(self::START, self::MIDDLE . ' #proximity_radius=far', self::FINISH . ' #start_codes_disabled=maybe');
+        [, $warnings] = self::extract(self::START, self::MIDDLE . ' #proximity_radius=far', self::FINISH . ' #ignore_open_close_times=maybe');
         $this->assertCount(2, $warnings);
         $this->assertStringContainsString("'proximity_radius' of controle 2", $warnings[0]);
-        $this->assertStringContainsString("'start_codes_disabled' of controle 3", $warnings[1]);
+        $this->assertStringContainsString("'ignore_open_close_times' of controle 3", $warnings[1]);
+    }
+
+    // Maintainer review on PR 12: start codes are not a control-level option
+    public function testStartCodesDisabledOnAControlIsNotAnOption(): void
+    {
+        [$controles, $warnings] = self::extract(
+            self::START,
+            self::MIDDLE . ' #start_codes_disabled=yes #proximity_radius=800',
+            self::FINISH
+        );
+        $this->assertSame(["Unrecognized attribute 'start_codes_disabled' for controle 2"], $warnings);
+        $this->assertSame([1 => ['proximity_radius' => 800]], $this->opts->control_options($controles));
+        $this->assertSame([], $this->opts->from_attributes(['start_codes_disabled' => 'yes']));
+        $this->assertSame([], $this->opts->attribute_warnings(['start_codes_disabled' => 'maybe'], 2));
+
+        // a control value never overrides the event's or region's start codes
+        $this->assertSame(
+            ['start_codes_disabled' => true],
+            $this->opts->resolve(['start_codes_disabled' => true], [], ['start_codes_disabled' => false])
+        );
+        $p = self::publishWithControls($controles, ['event_ride_options' => ['start_codes_disabled' => true]]);
+        $this->assertSame(['start_codes_disabled' => true], $p['ride_options']);
+        $this->assertSame(['proximity_radius' => 800], $p['controls'][1]['ride_options']);
+        $p = (new EventLister())->published_edata(
+            array_merge(self::eventData(), ['control_ride_options' => [1 => ['start_codes_disabled' => true]]])
+        );
+        $this->assertArrayNotHasKey('ride_options', $p['controls'][1]);
     }
 
     // AC4 (intent 0004)
@@ -311,21 +344,21 @@ final class RideOptionsControlsTest extends AppTestCase
     {
         [$controles] = self::extract(
             self::START,
-            self::MIDDLE . ' #proximity_radius=800 #start_codes_disabled=no',
+            self::MIDDLE . ' #proximity_radius=800 #ignore_open_close_times=no',
             self::FINISH
         );
         $control = $this->opts->control_options($controles)[1];
 
         $region = ['proximity_radius' => 100, 'start_codes_disabled' => true, 'ignore_open_close_times' => true];
-        $event = ['proximity_radius' => 300, 'start_codes_disabled' => true];
+        $event = ['proximity_radius' => 300, 'ignore_open_close_times' => true];
         $this->assertSame(
-            ['proximity_radius' => 800, 'start_codes_disabled' => false, 'ignore_open_close_times' => true],
+            ['proximity_radius' => 800, 'start_codes_disabled' => true, 'ignore_open_close_times' => false],
             $this->opts->resolve($region, $event, $control)
         );
 
         $p = self::publishWithControls($controles, ['region_ride_options' => $region, 'event_ride_options' => $event]);
-        $this->assertSame(['proximity_radius' => 800, 'start_codes_disabled' => false], $p['controls'][1]['ride_options']);
-        $this->assertStringContainsString('"start_codes_disabled":false', json_encode($p['controls'][1]));
+        $this->assertSame(['proximity_radius' => 800, 'ignore_open_close_times' => false], $p['controls'][1]['ride_options']);
+        $this->assertStringContainsString('"ignore_open_close_times":false', json_encode($p['controls'][1]));
     }
 
     // ---------------------------------------------------------------- AC7
