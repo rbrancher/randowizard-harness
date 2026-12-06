@@ -1,0 +1,33 @@
+# Local development for randowizard-harness. Use harness/scripts/dev.sh rather than
+# calling docker compose directly; it sets the host user and wraps common tasks.
+services:
+  php:
+    build: docker/php
+    image: randowizard-harness-php
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+    working_dir: /work
+    volumes:
+      - .:/work
+    ports:
+      - "127.0.0.1:8080:8080"   # php spark serve, once the full site runs
+    depends_on:
+      - db
+
+  # MySQL 5.7 to match production (randonneuring.org runs MySQL; 5.7 per the maintainer).
+  # 5.7 is end-of-life and its image is amd64-only; it is pinned here on purpose.
+  # The schema is not in the fork yet, so this starts empty.
+  db:
+    image: mysql:5.7
+    platform: linux/amd64
+    environment:
+      MYSQL_DATABASE: randowizard
+      MYSQL_USER: randowizard
+      MYSQL_PASSWORD: randowizard
+      MYSQL_ROOT_PASSWORD: root
+    ports:
+      - "127.0.0.1:3306:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
+
+volumes:
+  mysql-data:

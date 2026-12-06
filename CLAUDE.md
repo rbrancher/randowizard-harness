@@ -26,6 +26,7 @@ bash harness/scripts/lint.sh         # php -l over app/ and tests/
 vendor/bin/phpunit                   # test suite (tests/unit)
 python3 harness/scripts/intents.py validate
 ```
+Locally without PHP: `bash harness/scripts/dev.sh setup`, then `dev.sh test` (Docker; see README).
 `setup.sh` writes stock `app/Config/`, a dummy `app/Libraries/Secret/Secrets.php` and fpdf.
 All of these are gitignored in the fork; never commit or edit them as part of a change.
 

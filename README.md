@@ -12,12 +12,18 @@ This repository holds what surrounds the app: feature intents (`intents/`), the 
 CI and agent workflows (`.github/`), and agent prompts (`harness/`). See [harness/README.md](harness/README.md).
 
 ## Run locally
-Requires PHP 8.2+ with `intl` and `mbstring`, and Composer.
+With Docker (nothing else needed on the host):
 ```sh
-bash harness/scripts/setup.sh   # clones the fork into app/, installs CodeIgniter, stubs config
-bash harness/scripts/lint.sh
-vendor/bin/phpunit
+bash harness/scripts/dev.sh setup   # build the PHP image, clone the fork into app/, composer install, stub config
+bash harness/scripts/dev.sh test    # php -l + phpunit, same as CI
+bash harness/scripts/dev.sh shell   # a shell in the PHP container
 ```
+Or with PHP 8.2+ (`intl`, `mbstring`) and Composer installed:
+```sh
+bash harness/scripts/setup.sh && bash harness/scripts/lint.sh && vendor/bin/phpunit
+```
+`compose.yaml` also defines a MySQL 5.7 service (`dev.sh up`) for running the full site later. It starts
+empty: the fork has no schema yet.
 
 ## License
 AGPL-3.0-or-later, the same as randowizard. See [LICENSE](LICENSE).
