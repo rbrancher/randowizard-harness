@@ -11,7 +11,10 @@ Every change ends up as a pair of PRs on the same `agent/<id>-<slug>` branch: te
 issue (feature form) ──maintainer adds `request` label──▶ triage.yml
    triage agent reads app/, writes intents/NNNN-slug.md, opens an intent PR here
         │
-   GATE 1: human edits the spec and merges (approve), or closes the PR (reject)
+   intent-revise.yml: maintainer "@claude <change>" on the intent PR ──▶ agent edits only
+      that intent file, the workflow validates and pushes it (max 5 revisions per PR)
+        │
+   GATE 1: human merges the intent PR (approve), or closes it (reject)
         │
    build-loop.yml (push to main that adds a new intent file)
    implement agent: app code in app/ + tests here, lint + phpunit
@@ -35,6 +38,9 @@ issue (feature form) ──maintainer adds `request` label──▶ triage.yml
 ## Rules of thumb
 - **Merge the harness PR, never the fork PR directly.** Merging the harness PR is the record that
   the intent is built, and it lands the fork PR. Closing the harness PR closes the fork PR.
+- **Steer an intent with comments, not edits.** On an open intent PR, comment
+  `@claude make slice 1 include storage` (or any change). The revision is pushed as a new commit,
+  with a summary comment; editing the file by hand still works too.
 - **Comment on the harness PR.** The fork has no workflows, so `@claude` there does nothing.
 - **Re-run CI after pushing to the fork branch by hand.** Push an empty commit to the harness branch, or run
   `gh workflow run ci.yml --ref agent/<slug>`.

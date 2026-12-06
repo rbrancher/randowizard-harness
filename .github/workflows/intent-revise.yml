@@ -1,0 +1,165 @@
+name: intent-revise
+# Gate 1 steering: a maintainer comments "@claude <what to change>" on an open intent PR.
+# The agent edits only that PR's intent file; this workflow checks the commit and pushes it.
+# (fix-loop.yml also sees "@claude" comments, but skips anything that is not an agent/* branch.)
+on:
+  issue_comment:
+    types: [created]
+
+env:
+  MAX_REVISIONS: 5
+
+jobs:
+  revise:
+    if: >-
+      github.event.issue.pull_request &&
+      github.event.issue.state == 'open' &&
+      contains(github.event.comment.body, '@claude') &&
+      contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # Queue revisions of one PR so each starts from the previous commit.
+    concurrency:
+      group: intent-revise-${{ github.event.issue.number }}
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: read
+      id-token: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PR: ${{ github.event.issue.number }}
+    steps:
+      - name: Resolve intent PR and revision budget
+        id: ctx
+        run: |
+          skip() { echo "$1"; echo "skip=true" >> "$GITHUB_OUTPUT"; exit 0; }
+          info=$(gh pr view -R "${{ github.repository }}" "$PR" \
+            --json headRefName,headRepository,headRepositoryOwner,files,body,comments)
+          branch=$(jq -r .headRefName <<<"$info")
+          case "$branch" in intent/*) ;; *) skip "not an intent branch ($branch)";; esac
+          headrepo=$(jq -r '.headRepositoryOwner.login + "/" + .headRepository.name' <<<"$info")
+          [ "$headrepo" = "${{ github.repository }}" ] || skip "PR from fork ($headrepo); refusing"
+          files=$(jq -r '.files[].path' <<<"$info")
+          if [ "$(grep -c . <<<"$files")" != 1 ] || ! grep -qE '^intents/[0-9]{4}-[a-z0-9-]+\.md$' <<<"$files"; then
+            gh pr comment -R "${{ github.repository }}" "$PR" --body \
+              "Not revising: an intent PR must change exactly one \`intents/NNNN-slug.md\` file. It changes: $(tr '\n' ' ' <<<"$files")"
+            skip "intent PR does not change exactly one intent file"
+          fi
+          issue=$(jq -r '.body' <<<"$info" | grep -oE 'Refs #[0-9]+' | head -1 | tr -dc '0-9')
+          used=$(jq '[.comments[].body | select(contains("<!-- intent-revision -->"))] | length' <<<"$info")
+          if [ "$used" -ge "$MAX_REVISIONS" ]; then
+            gh pr comment -R "${{ github.repository }}" "$PR" --body \
+              "Revision budget ($MAX_REVISIONS) used up on this PR. Edit the intent by hand, or close it and re-triage the issue."
+            skip "revision budget exhausted"
+          fi
+          { echo "branch=$branch"; echo "file=$files"; echo "issue=$issue"; echo "n=$((used+1))"; } >> "$GITHUB_OUTPUT"
+      # Workflow, prompt and scripts come from main (issue_comment always runs main's workflow);
+      # the prompt is captured before switching the working tree to the PR branch.
+      - uses: actions/checkout@v4
+        if: steps.ctx.outputs.skip != 'true'
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: prompt
+        if: steps.ctx.outputs.skip != 'true'
+        env:
+          FILE: ${{ steps.ctx.outputs.file }}
+          ISSUE: ${{ steps.ctx.outputs.issue }}
+        run: |
+          {
+            echo 'text<<__EOF__'
+            cat harness/prompts/revise-intent.md
+            echo
+            echo "Repository: ${{ github.repository }}. Intent PR: $PR. Intent file: $FILE."
+            if [ -n "$ISSUE" ]; then echo "Issue: $ISSUE."; else echo "The PR body names no issue."; fi
+            echo "The maintainer's request is in .harness-out/request.md."
+            echo '__EOF__'
+          } >> "$GITHUB_OUTPUT"
+      - name: Switch to the intent branch and stage the request
+        if: steps.ctx.outputs.skip != 'true'
+        env:
+          BRANCH: ${{ steps.ctx.outputs.branch }}
+          COMMENT: ${{ github.event.comment.body }}
+          AUTHOR: ${{ github.event.comment.user.login }}
+        run: |
+          git checkout -B "$BRANCH" "origin/$BRANCH"
+          git config --global user.name "randowizard-harness agent"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          mkdir -p .harness-out
+          printf 'Request from @%s:\n\n%s\n' "$AUTHOR" "$COMMENT" > .harness-out/request.md
+          echo "before=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+      - name: Check out the fork (read-only reference for the agent)
+        if: steps.ctx.outputs.skip != 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: rbrancher/randowizard
+          path: app
+          persist-credentials: false
+      - id: agent
+        if: steps.ctx.outputs.skip != 'true'
+        uses: anthropics/claude-code-action@v1
+        env:
+          GH_REPO: ${{ github.repository }}
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          prompt: ${{ steps.prompt.outputs.text }}
+          claude_args: >-
+            --model ${{ vars.TRIAGE_MODEL || 'claude-sonnet-5-5' }}
+            --max-turns 40
+            --allowedTools "Read,Glob,Grep,Write,Edit,Bash(python3 harness/scripts/intents.py:*),Bash(git add:*),Bash(git commit:*),Bash(git diff:*),Bash(git status:*),Bash(git log:*),Bash(gh pr view:*),Bash(gh issue view:*)"
+            --disallowedTools "Bash(git push:*),Bash(git remote:*),Bash(git -C app:*),WebFetch,WebSearch"
+      # Public repo: anyone signed in to GitHub can download it. Secrets are masked.
+      - name: Upload agent transcript
+        if: always() && steps.ctx.outputs.skip != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: intent-revise-transcript-${{ github.run_id }}
+          path: ${{ steps.agent.outputs.execution_file }}
+          retention-days: 3
+          if-no-files-found: ignore
+      - name: Guardrail - only the intent file changed, and it validates
+        id: guard
+        if: steps.ctx.outputs.skip != 'true'
+        env:
+          FILE: ${{ steps.ctx.outputs.file }}
+        run: |
+          if [ "$(git rev-parse HEAD)" = "$before" ]; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          bad=$(git diff --name-only "$before"..HEAD | grep -vxF "$FILE" || true)
+          if [ -n "$bad" ]; then echo "::error::revision touched other files: $bad"; exit 1; fi
+          bad=$(git diff --name-only origin/main...HEAD | grep -vxF "$FILE" || true)
+          if [ -n "$bad" ]; then echo "::error::branch differs from main outside $FILE: $bad"; exit 1; fi
+          if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
+            echo "::error::uncommitted changes to tracked files"; git status --short; exit 1
+          fi
+          python3 harness/scripts/intents.py validate
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+      # Pushed with AGENT_PAT so ci.yml re-runs on the intent PR (GITHUB_TOKEN pushes trigger nothing).
+      - name: Push and report
+        if: steps.ctx.outputs.skip != 'true'
+        env:
+          AGENT_PAT: ${{ secrets.AGENT_PAT }}
+          BRANCH: ${{ steps.ctx.outputs.branch }}
+          CHANGED: ${{ steps.guard.outputs.changed }}
+          N: ${{ steps.ctx.outputs.n }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          : "${AGENT_PAT:?AGENT_PAT secret is not set}"
+          if [ "$CHANGED" = "true" ]; then
+            git push "https://x-access-token:${AGENT_PAT}@github.com/${{ github.repository }}.git" "HEAD:refs/heads/$BRANCH"
+            head="Revision $N/$MAX_REVISIONS pushed ($(git rev-parse --short HEAD))."
+          else
+            head="Revision $N/$MAX_REVISIONS: no change made."
+          fi
+          summary=$(cat .harness-out/revise-summary.md 2>/dev/null || echo "The agent left no summary; see the run.")
+          gh pr comment -R "${{ github.repository }}" "$PR" \
+            --body "<!-- intent-revision --> $head"$'\n\n'"$summary"$'\n\n'"Run: $RUN_URL"
+      - name: Report failure on the PR
+        if: failure() && steps.ctx.outputs.skip != 'true'
+        env:
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh pr comment -R "${{ github.repository }}" "$PR" --body \
+            "<!-- intent-revision --> Revision failed and nothing was pushed. See the run and its transcript: $RUN_URL"
