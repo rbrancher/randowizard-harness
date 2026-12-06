@@ -8,7 +8,8 @@ priority: medium
 size: M
 risk: high
 touches:
-  - app/Libraries/EbrevetOptions.php
+  - app/Libraries/RideOptions.php
+  - app/Models/Event.php
   - app/Controllers/EventProcessor.php
   - app/Controllers/EventsCrud.php
   - app/Controllers/RegionCrud.php
@@ -26,53 +27,57 @@ As an RBA/organizer, I want to set eBrevet options on my region and on each of
 my events so that eBrevet applies them to every rider of those events.
 
 ## Acceptance criteria
-Storage is one nullable text column `ebrevet_options` on each of `region` and
-`event`, holding a JSON object of option name to value (for example
-`{"proximity_radius":300,"start_codes_disabled":true}`). The column DDL is
-supplied by a human (the fork has no migrations). New pure functions go in
-`App\Libraries\EbrevetOptions`; no database or network.
+Refined by the maintainer on PR 10: the options are not tied to eBrevet (other
+features may use them), so the slice-1 class `EbrevetOptions` becomes
+`App\Libraries\RideOptions`. Each option is its own nullable column, named like
+the option, on both `region` and `event`: `proximity_radius INT NULL`,
+`ignore_open_close_times TINYINT(1) NULL`, `start_codes_disabled TINYINT(1) NULL`.
+NULL means not set. The column DDL is supplied by a human (the fork has no
+migrations). The published feed key `ebrevet_options` (intent 0002) becomes `ride_options`
+(eBrevet does not read it yet).
+New functions in `RideOptions` are pure: no database or network.
 
-- [ ] AC1: `decode($text)` turns a stored column value into an options array.
-      `null`, empty string, invalid JSON, a non-object JSON value, and unknown
-      option names or invalid values yield no options for the bad parts and never
-      throw; valid entries beside invalid ones are kept.
-- [ ] AC2: `encode($options)` returns the JSON text to store, containing only
-      valid options, or `null` when none remain. `decode(encode($x))` equals the
-      valid part of `$x` (round trip), with integers and booleans keeping their
-      types.
-- [ ] AC3: `from_form($input)` converts organizer form input (radius text such as
-      `"300"`, and per flag one of `""` = not set, `"1"` = true, `"0"` = false)
-      into an options array. Blank means not set, so the option is absent.
-      Non-numeric, zero or negative radius is reported by `validate_form($input)`
-      with a message and is not saved. An explicit `"0"` flag is kept as `false`
-      (it can override a broader `true`).
-- [ ] AC4: A function that maps the joined event row to publish input, taking
-      the `ebrevet_options` text of the region and of the event, produces the
-      `region_ebrevet_options` and `event_ebrevet_options` arrays that
-      `published_edata` reads. `published_edata` uses it, and a fixture event whose
-      region sets a radius and whose event sets `start_codes_disabled` publishes
-      both under `ebrevet_options` on the event object.
-- [ ] AC5: An event whose region and event columns are `null` publishes exactly
+- [x] AC1: `from_columns($row, $prefix)` turns stored column values (strings or
+      ints, as the database returns them) into an options array. NULL, empty and
+      invalid values yield no option for that column and never throw; valid
+      columns beside invalid ones are kept.
+- [x] AC2: `select_sql()` adds every option column of the event and of the region
+      to the joined event query under `event_` and `region_` prefixes, since
+      `event.*, region.*` hides the event's value. `Models/Event.php` uses it in
+      `getEvent` and `getEventsForClub`. Integers and booleans keep their types
+      when read back.
+- [x] AC3: Organizer input: blank means not set (saved as NULL, inherits); an
+      explicit "No" (`0`) is kept as `false` and overrides a broader `true`.
+      Non-numeric, zero, negative or oversized radius and flags other than
+      blank/`0`/`1` are rejected by server-side validation rules (`setRule`), with
+      a message shown on the form, and are not saved.
+- [x] AC4: `publish_input($row)` maps the joined event row to the
+      `region_ride_options` and `event_ride_options` arrays that `published_edata`
+      reads. A fixture event whose region sets a radius and whose event sets
+      `start_codes_disabled` publishes both under `ride_options` on the event
+      object.
+- [x] AC5: An event whose region and event columns are all NULL publishes exactly
       the same array as before this slice (`assertSame` after `json_encode`
       against a fixed fixture), and event feed signature behaviour is unchanged.
-- [ ] AC6: Editing screens expose the three options for the region and for the
-      event through a helper that returns the form-field definitions (name,
-      label, allowed values) from `EbrevetOptions::OPTIONS`, so the Crud
-      controllers add no option names of their own.
+- [x] AC6: Editing screens expose the three options for the region and for the
+      event through `add_crud_fields($crud)`, built from `RideOptions::OPTIONS`
+      (name, label, allowed values, rules), so the Crud controllers add no option
+      names of their own. A stored "No" shows as "No" on the edit form.
 
 ## Out of scope
 Remaining slices, in order:
 - Slice 3: per-control options. Controls are not stored in the database; they come
   from the Ride with GPS route description (`Rwgps::parse_description`). Parse
-  control options there and feed `control_ebrevet_options`.
+  control options there and feed `control_ride_options`.
 - Not in this repository: eBrevet (`ctnadovich/ebrevet`) applying the options.
 - Any change to `Crypto.php`, check-in posting, or authorization in `BaseController`.
   Editing uses the existing region and event Crud access rules unchanged.
 
 ## Test plan
-PHPUnit tests for `decode`, `encode`, `from_form`, `validate_form` and the
-row-to-publish mapping (AC1-AC4, AC6) and a feed regression with fixtures (AC4,
-AC5). Humans must check by hand, with a database: the column DDL, that the region
+PHPUnit tests for `from_columns`, `select_sql`, the form rules and fields and
+the row-to-publish mapping (AC1-AC4, AC6) and a feed regression with fixtures (AC4,
+AC5). Humans must check by hand, with a database: the column DDL (applied before
+deploying, since the event queries select the new columns), that the region
 and event Crud forms render and save the fields, that only an authorized RBA can
 change their own region and events (existing rules), and that a live
 `future_events` for a region without options is unchanged.
