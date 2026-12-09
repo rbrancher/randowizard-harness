@@ -36,25 +36,25 @@ if its cutoff has passed. **Hidden** events are never shown or counted.
 `regional_events`) but are not counted as upcoming or completed and never appear
 on the homepage.
 
-- [ ] AC1: Classifying an event as upcoming / underway / completed uses the event's
+- [x] AC1: Classifying an event as upcoming / underway / completed uses the event's
       own timezone and the same cutoff duration the `Event` model uses today
       (`isUnderwayQ`); a test pins the result for 200, 400, 600 and 1000 km events
       at the boundaries (just before start, at cutoff, just after cutoff).
-- [ ] AC2: Hidden events are excluded from every list and count.
-- [ ] AC3: Canceled events are excluded from upcoming/completed counts and from
+- [x] AC2: Hidden events are excluded from every list and count.
+- [x] AC3: Canceled events are excluded from upcoming/completed counts and from
       the homepage list, but are present, flagged canceled, in a club's full list.
-- [ ] AC4: Clubs are ranked by upcoming count descending, then completed count
+- [x] AC4: Clubs are ranked by upcoming count descending, then completed count
       descending; remaining ties are broken by club name ascending so the order
       is deterministic. Clubs with no visible events are omitted.
-- [ ] AC5: Within a club, upcoming and underway events are listed soonest first;
+- [x] AC5: Within a club, upcoming and underway events are listed soonest first;
       completed events most recent first.
-- [ ] AC6: `nextUpcoming($events, $now, 5)` returns the 5 soonest upcoming,
+- [x] AC6: `nextUpcoming($events, $now, 5)` returns the 5 soonest upcoming,
       non-canceled, non-hidden events across all clubs, ordered by start instant
       (not by local clock string, so differing timezones sort correctly); fewer
       if fewer exist, empty array if none.
-- [ ] AC7: Each homepage entry carries club name, event name, distance, sanction,
+- [x] AC7: Each homepage entry carries club name, event name, distance, sanction,
       local start text and the event code needed to link to `event_info`.
-- [ ] AC8: Moving the cutoff-duration calculation out of the private
+- [x] AC8: Moving the cutoff-duration calculation out of the private
       `Event::duration` into something the library can call does not change any
       cutoff result (tests compare against known values from the existing table).
 
